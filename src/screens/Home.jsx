@@ -81,6 +81,7 @@ export default function Home({ state, setState, onOpenDay }) {
         {[1, 2, 3, 4].map((sem) => (
           <section key={sem} className={`phase ${sem === semanaActual ? 'cur' : ''}`} aria-label={`Fase ${sem}: ${FASES[sem - 1]}`}>
             <h3 className="pname"><span className="pcode">F{sem}</span>{FASES[sem - 1]} <em>Sem. {sem} · {workoutFor(sem * 7, ciclo).nivel}</em></h3>
+            <ResumenSemana semana={sem} ciclo={ciclo} />
             <div className="track">
               {Array.from({ length: 7 }, (_, i) => (sem - 1) * 7 + i + 1).map((dia) => {
                 const estado = completados[dia] ? 'done' : dia === siguiente ? 'next' : 'locked';
@@ -143,6 +144,26 @@ export default function Home({ state, setState, onOpenDay }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// Propósito de cada semana en el nivel 1. Desde el nivel 2 la carga no cambia entre semanas.
+const PROPOSITO_NIVEL_1 = [
+  'Adaptación: aprende la técnica y coge ritmo.',
+  'Trabajas más tiempo y descansas menos que en la semana 1.',
+  'Pasas a variantes de nivel medio y sumas una tercera ronda.',
+  'Mantienes las variantes medias y las tres rondas, con más trabajo y menos descanso que en la semana 3.',
+];
+const PROPOSITO_CONSTANTE = 'Variantes de nivel medio, con la misma carga las cuatro semanas.';
+
+function ResumenSemana({ semana, ciclo }) {
+  // El primer día de cada semana es una sesión regular; las cifras salen siempre del plan.
+  const { rondas, trabajo, descanso } = workoutFor((semana - 1) * 7 + 1, ciclo).fases.find((f) => f.nombre === 'Circuito');
+  return (
+    <p className="pbrief" data-week-summary={semana}>
+      {ciclo === 1 ? PROPOSITO_NIVEL_1[semana - 1] : PROPOSITO_CONSTANTE}{' '}
+      <span className="tnum">Circuitos: {rondas} rondas · {trabajo} s de trabajo y {descanso} s de descanso.</span>
+    </p>
   );
 }
 
