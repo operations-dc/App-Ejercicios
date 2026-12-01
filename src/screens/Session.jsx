@@ -5,7 +5,7 @@ import { EXERCISES } from '../data/exercises.js';
 import { LINES } from '../data/speech-en.js';
 import { codigo } from '../data/military.js';
 import { buildSteps, totalSecs } from '../lib/session.js';
-import { beep, cancelSpeech, keepAwake, onDuck, say, setAudioSession, unlockAudio, vibrate } from '../lib/audio.js';
+import { audioState, beep, cancelSpeech, keepAwake, onAudioState, onDuck, say, setAudioSession, unlockAudio, vibrate } from '../lib/audio.js';
 import { music } from '../lib/music.js';
 import { MUSICA } from '../lib/storage.js';
 import { pad2 } from './Home.jsx';
@@ -34,6 +34,8 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
   const voz = ajustes.voz;
   const musica = ajustes.musica;
   const [aviso, setAviso] = useState(null);
+  const [audioSt, setAudioSt] = useState(audioState); // estado real del AudioContext
+  const [audioChecked, setAudioChecked] = useState(false); // ya terminó el primer intento de desbloqueo
   const startedAt = useRef(Date.now());
   const lastTick = useRef(null);
   const leftRef = useRef(steps[0].secs);
@@ -76,12 +78,24 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
 
   useEffect(() => {
     mounted.current = true;
-    unlockAudio();
+    const offAudio = onAudioState((s) => mounted.current && setAudioSt(s));
+    unlockAudio().then((s) => {
+      if (!mounted.current) return;
+      setAudioSt(s);
+      setAudioChecked(true);
+    });
     keepAwake(true);
-    const onVis = () => document.visibilityState === 'visible' && mounted.current && keepAwake(true);
+    // Al volver visible: pantalla encendida y estado de audio reconciliado (sin reanudar
+    // solo: reactivar es siempre un gesto del usuario, nunca se toma el audio por sorpresa).
+    const onVis = () => {
+      if (document.visibilityState !== 'visible' || !mounted.current) return;
+      keepAwake(true);
+      setAudioSt(audioState());
+    };
     document.addEventListener('visibilitychange', onVis);
     return () => {
       mounted.current = false;
+      offAudio();
       keepAwake(false);
       document.removeEventListener('visibilitychange', onVis);
       music.stop(finishing.current ? 1.5 : 0.3);
@@ -112,9 +126,29 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
     return () => clearTimeout(t);
   }, [aviso]);
 
+  // Reintento desde un gesto explícito; el resultado actualiza el estado mostrado.
+  const desbloquear = () =>
+    unlockAudio().then((s) => {
+      if (mounted.current) setAudioSt(s);
+    });
+
+  const reactivarAudio = () => {
+    desbloquear();
+  };
+
   const cambiarMusica = () => {
-    unlockAudio();
     const sig = ORDEN_MUSICA[(ORDEN_MUSICA.indexOf(musica) + 1) % ORDEN_MUSICA.length];
+    // Sesión de audio del modo siguiente ANTES de reanudar: pasar a 'propia' no debe
+    // reanudar el contexto en 'playback' y cortar la música externa.
+    setAudioSession(sig === 'propia' ? 'ambient' : 'playback');
+    if (musica === 'app') {
+      // Sin esperar al efecto de React: la música saliente se para antes de reanudar.
+      music.stop();
+      // Con el contexto parado el fundido no avanza (sonaría al reanudar): se desconecta ya.
+      // Si está sonando no hay nada que reanudar y se conserva el fundido normal.
+      if (audioState() !== 'running') music.flush();
+    }
+    desbloquear();
     onAjustes({ musica: sig });
     setAviso(MUSICA[sig]);
   };
@@ -126,7 +160,7 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
   };
 
   const togglePausa = () => {
-    unlockAudio();
+    desbloquear();
     if (!paused) cancelSpeech(); // la pausa silencia también la locución vigente
     setPaused((p) => !p);
   };
@@ -189,6 +223,9 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
   const sig = steps[idx + 1];
   const lit = Math.max(0, Math.min(30, Math.ceil((Math.max(0, left) / step.secs) * 30)));
   const estado = paused ? 'Pausa' : isWork ? 'Trabajo' : step.kind === 'rest' ? 'Descanso' : 'Prepárate';
+  // Solo con música de la app, sin pausa y tras el primer intento: contexto parado de verdad.
+  const audioParado =
+    audioChecked && musica === 'app' && !paused && audioSt !== 'running' && audioSt !== 'closed' && audioSt !== 'none';
 
   // Bloques reales del plan (calentamiento / circuito / calma) con su progreso.
   const bloques = useMemo(() => {
@@ -278,6 +315,18 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
           <div className="kicker">Restante</div>
           <div className="digits tnum" role="timer" aria-label={`${secs} segundos restantes`}>{secs}<small>S</small></div>
           {paused && <div className="paused-band" role="status">En pausa</div>}
+          {audioParado && (
+            <button
+              type="button"
+              className="paused-band"
+              onClick={reactivarAudio}
+              data-action="audio-retry"
+              aria-label="Reactivar audio: el sonido está detenido"
+              style={{ border: 0, cursor: 'pointer', minHeight: 44 }}
+            >
+              Reactivar audio
+            </button>
+          )}
         </div>
         <div className="side">
           <div><span className="kicker">Bloque</span><b>{CORTO[step.fase] || step.fase}</b></div>

@@ -2,13 +2,69 @@
 let ctx;
 let duckHandler = null;
 
+const stateListeners = new Set();
+
 export const getCtx = () => ctx;
 
-// Debe llamarse dentro de un toque del usuario (iOS solo permite audio tras un gesto).
-export function unlockAudio() {
+// Estado real del contexto: 'running' | 'suspended' | 'interrupted' (Safari) | 'closed' | 'none'.
+export const audioState = () => ctx?.state || 'none';
+
+const notifyState = () => {
+  const s = audioState();
+  for (const fn of stateListeners) {
+    try {
+      fn(s);
+    } catch {
+      /* un oyente nunca rompe el audio */
+    }
+  }
+};
+
+// Suscripción al estado real del contexto. Devuelve la función de baja.
+export function onAudioState(fn) {
+  stateListeners.add(fn);
+  return () => stateListeners.delete(fn);
+}
+
+// Intenta reanudar un contexto existente que no esté sonando ni cerrado (incluido
+// 'interrupted'). Solo se llama desde gestos del usuario o desde unlockAudio: sin reintentos
+// automáticos. Nunca lanza ni deja promesas rechazadas sin capturar; si resume() queda
+// pendiente (iOS), se resuelve igualmente tras un tope con el estado vigente.
+function tryResume() {
+  if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return Promise.resolve(audioState());
+  let p;
   try {
-    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') ctx.resume();
+    p = Promise.resolve(ctx.resume());
+  } catch {
+    p = Promise.resolve();
+  }
+  const settled = p.then(
+    () => undefined,
+    () => undefined,
+  );
+  let tid;
+  const timeout = new Promise((r) => (tid = setTimeout(r, 1500)));
+  return Promise.race([settled, timeout]).then(() => {
+    clearTimeout(tid);
+    notifyState(); // por si el navegador no emite statechange (p. ej. interrupted→running)
+    return audioState();
+  });
+}
+
+// Debe llamarse dentro de un toque del usuario (iOS solo permite audio tras un gesto).
+// Devuelve una promesa (nunca rechazada) con el estado del contexto tras el intento.
+export function unlockAudio() {
+  let result;
+  try {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        ctx.addEventListener('statechange', notifyState);
+      } catch {
+        /* navegador antiguo: se reconcilia tras cada intento y al volver visible */
+      }
+    }
+    result = tryResume();
   } catch {
     /* sin audio */
   }
@@ -21,6 +77,7 @@ export function unlockAudio() {
   } catch {
     /* sin voz */
   }
+  return result || Promise.resolve(audioState());
 }
 
 // 'playback': la app suena aunque el iPhone esté en silencio (y pausa otras apps).

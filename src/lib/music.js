@@ -26,7 +26,9 @@ class Music {
 
   start({ dia = 1, bpm = 124 } = {}) {
     const ctx = getCtx();
-    if (!ctx || this.playing) return;
+    // Con el contexto suspendido/interrumpido sí se arranca: el reloj está congelado y el
+    // secuenciador no programa nada hasta que unlockAudio() lo reanude (salta al presente).
+    if (!ctx || ctx.state === 'closed' || this.playing) return;
     this.ctx = ctx;
     this.preset = PRESETS[(dia - 1) % PRESETS.length];
     this.bpm = bpm;
