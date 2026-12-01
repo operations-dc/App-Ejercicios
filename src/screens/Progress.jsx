@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { exportJSON, importJSON, racha, today } from '../lib/storage.js';
+import { datosRetenidos, exportJSON, exportOriginal, importJSON, racha, replace, today } from '../lib/storage.js';
 import { workoutFor } from '../data/plan.js';
 import { codigo, rango } from '../data/military.js';
 import { pad2 } from './Home.jsx';
@@ -16,6 +16,7 @@ export default function Progress({ state, setState }) {
   const hechos = Object.keys(state.completados).length;
   const rg = rango(state.historial.length);
   const ultimo = state.pesos[state.pesos.length - 1];
+  const { copias, bloqueado } = datosRetenidos();
 
   const addPeso = (e) => {
     e.preventDefault();
@@ -34,9 +35,13 @@ export default function Progress({ state, setState }) {
     if (!f) return;
     try {
       const data = await importJSON(f);
-      if (window.confirm('Esto reemplazará los datos actuales. ¿Continuar?')) setState(data);
-    } catch {
-      window.alert('No se pudo leer el archivo.');
+      if (window.confirm('Esto reemplazará los datos actuales. ¿Continuar?')) {
+        const guardado = replace(data);
+        setState(data);
+        if (!guardado) window.alert('La copia está abierta, pero no se pudo guardar en este dispositivo. Se perderá al cerrar la app.');
+      }
+    } catch (err) {
+      window.alert(`No se pudo leer el archivo. ${err.message} Los datos actuales no han cambiado.`);
     }
     e.target.value = '';
   };
@@ -102,7 +107,7 @@ export default function Progress({ state, setState }) {
               <div className="log-r tnum" role="row" key={i} title={codigo(workoutFor(h.dia, h.ciclo))}>
                 <span role="cell">M{pad2(h.dia)}{h.ciclo > 1 ? ` · N${h.ciclo}` : ''}</span>
                 <span role="cell">{fecha(h.fecha)}</span>
-                <span role="cell">{Math.max(1, Math.round(h.duracionSeg / 60))} min</span>
+                <span role="cell">{h.duracionSeg === undefined ? '—' : `${Math.max(1, Math.round(h.duracionSeg / 60))} min`}</span>
                 <span role="cell">{SENS[h.sensacion] || '—'}</span>
               </div>
             ))
@@ -113,7 +118,16 @@ export default function Progress({ state, setState }) {
       <section className="svc-block backup" aria-labelledby="h-backup">
         <div className="block-h"><h2 id="h-backup">Copia de seguridad</h2><span className="code">Local</span></div>
         <p>Los datos se guardan solo en este dispositivo. Exporta una copia de vez en cuando.</p>
+        {bloqueado && (
+          <p role="alert">Los cambios no se están guardando: no se pueden leer o reemplazar con seguridad los datos de este dispositivo. Exporta una copia antes de cerrar la app.</p>
+        )}
+        {copias.length > 0 && <p>Hay datos originales que la app no pudo usar por completo. Se conservan sin cambios y puedes exportarlos.</p>}
         <div className="row">
+          {copias.map((raw, i) => (
+            <button key={i} className="btn btn-ghost wide" onClick={() => exportOriginal(raw, i + 1)}>
+              Exportar original{copias.length > 1 ? ` ${i + 1}` : ''}
+            </button>
+          ))}
           <button className="btn btn-ghost" onClick={() => exportJSON(state)}>Exportar</button>
           <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}>Importar</button>
           <button className="btn btn-danger wide" onClick={reiniciar}>Reiniciar campaña</button>

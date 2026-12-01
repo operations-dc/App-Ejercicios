@@ -19,23 +19,196 @@ const empty = () => ({
   ajustes: { musica: 'app', voz: true }, // musica: 'app' | 'propia' | 'off'
 });
 
+const esObjeto = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const esClave = (tabla) => (v) => typeof v === 'string' && Object.keys(tabla).includes(v);
+const esCiclo = (v) => Number.isSafeInteger(v) && v >= 1;
+const esDia = (v) => Number.isInteger(v) && v >= 1 && v <= 28;
+const esKg = (v) => Number.isFinite(v) && v >= 20 && v <= 300; // mismos límites que los formularios
+const esFecha = (v) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; // descarta p. ej. 30 de febrero
+};
+
+// Campos opcionales de un registro. La duración se mide con el reloj del dispositivo:
+// puede ser 0 o incluso negativa si el reloj cambió. La sensación puede quedar sin elegir (null).
+const OPCIONALES = {
+  duracionSeg: Number.isFinite,
+  sensacion: (v) => v === null || ['facil', 'bien', 'duro'].includes(v),
+};
+
+// Completa los valores que faltan y conserva todo lo válido, incluidos campos desconocidos.
+// `errores` enumera lo descartado: la carga lo tolera; la importación lo rechaza.
+function normalizar(data) {
+  const base = empty();
+  const errores = [];
+
+  const grupo = (nombre, reglas) => {
+    if (data[nombre] === undefined) return base[nombre];
+    if (!esObjeto(data[nombre])) {
+      errores.push(nombre);
+      return base[nombre];
+    }
+    const out = { ...base[nombre], ...data[nombre] };
+    for (const [campo, ok] of Object.entries(reglas)) {
+      if (ok(out[campo])) continue;
+      errores.push(`${nombre}.${campo}`);
+      out[campo] = base[nombre][campo];
+    }
+    return out;
+  };
+
+  // Sin los campos obligatorios no hay registro; un opcional dañado se quita sin perder el resto.
+  const fila = (ruta, valor, obligatorios, opcionales = {}) => {
+    if (!esObjeto(valor) || !Object.entries(obligatorios).every(([campo, ok]) => ok(valor[campo]))) {
+      errores.push(ruta);
+      return [];
+    }
+    const out = { ...valor };
+    for (const [campo, ok] of Object.entries(opcionales)) {
+      if (out[campo] === undefined || ok(out[campo])) continue;
+      errores.push(`${ruta}.${campo}`);
+      delete out[campo];
+    }
+    return [out];
+  };
+
+  const lista = (nombre, obligatorios, opcionales) => {
+    if (data[nombre] === undefined) return base[nombre];
+    if (!Array.isArray(data[nombre])) {
+      errores.push(nombre);
+      return base[nombre];
+    }
+    return data[nombre].flatMap((v, i) => fila(`${nombre}[${i}]`, v, obligatorios, opcionales));
+  };
+
+  const completados = {};
+  if (esObjeto(data.completados)) {
+    for (const [dia, valor] of Object.entries(data.completados)) {
+      const ruta = `completados.${dia}`;
+      if (!esDia(Number(dia)) || String(Number(dia)) !== dia) errores.push(ruta);
+      else for (const registro of fila(ruta, valor, { fecha: esFecha }, OPCIONALES)) completados[dia] = registro;
+    }
+  } else if (data.completados !== undefined) errores.push('completados');
+
+  let { ciclo = base.ciclo } = data;
+  if (!esCiclo(ciclo)) {
+    errores.push('ciclo');
+    ciclo = base.ciclo;
+  }
+
+  const state = {
+    ...base,
+    ...data,
+    version: base.version,
+    perfil: grupo('perfil', { objetivo: esClave(OBJETIVOS), pesoKg: (v) => v === null || esKg(v) }),
+    ciclo,
+    completados,
+    historial: lista('historial', { fecha: esFecha, dia: esDia }, { ciclo: esCiclo, ...OPCIONALES }),
+    pesos: lista('pesos', { fecha: esFecha, kg: esKg }),
+    ajustes: grupo('ajustes', { musica: esClave(MUSICA), voz: (v) => typeof v === 'boolean' }),
+  };
+  return { state, errores };
+}
+
+// Interpreta el texto guardado sin escribir nada.
+// - danado: hay algo que no se puede conservar en el estado recuperado.
+// - futura: lo escribió una versión posterior; no se interpreta ni se reemplaza automáticamente.
+function leer(raw) {
+  if (raw == null) return { state: empty(), danado: false, futura: false };
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { state: empty(), danado: true, futura: false };
+  }
+  if (!esObjeto(data)) return { state: empty(), danado: true, futura: false };
+  if (typeof data.version === 'number' && data.version > 1) return { state: empty(), danado: false, futura: true };
+  const { state, errores } = normalizar(data);
+  // La clave ya es v1: si solo falta `version`, se trata como dato antiguo válido.
+  const versionValida = data.version === undefined || data.version === 1;
+  return { state, danado: errores.length > 0 || !versionValida, futura: false };
+}
+
+// Si no se pudo leer al arrancar, el estado en memoria no representa lo guardado:
+// el guardado automático no debe reemplazarlo aunque el almacenamiento vuelva.
+let lecturaFallida = false;
+
 export function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return empty();
-    const data = JSON.parse(raw);
-    return { ...empty(), ...data, ajustes: { ...empty().ajustes, ...data.ajustes } };
+    lecturaFallida = false;
+    return leer(raw).state;
   } catch {
+    lecturaFallida = true;
     return empty();
   }
 }
 
-export function save(state) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch {
-    /* almacenamiento no disponible: la app sigue funcionando en memoria */
+const claveRecuperacion = (n) => `${KEY}.recuperacion${n === 1 ? '' : `.${n}`}`;
+
+// Guarda el texto original exacto en la primera clave libre, sin tocar copias anteriores.
+// Lanza si no hay espacio; devuelve false si la copia no coincide al releerla.
+function conservar(raw) {
+  for (let n = 1; ; n++) {
+    const clave = claveRecuperacion(n);
+    const copia = localStorage.getItem(clave);
+    if (copia === raw) return true;
+    if (copia != null) continue;
+    localStorage.setItem(clave, raw);
+    return localStorage.getItem(clave) === raw;
   }
+}
+
+function guardar(state, confirmado) {
+  try {
+    const json = JSON.stringify(state);
+    const raw = localStorage.getItem(KEY);
+    const previo = leer(raw);
+    if (!confirmado && (lecturaFallida || previo.futura)) return false;
+    if (previo.danado || previo.futura || (lecturaFallida && raw != null)) {
+      if (!conservar(raw)) return false; // sin copia del original no se reemplaza
+    } else if (raw != null && JSON.stringify(previo.state) === json) {
+      return true; // sin cambios: no se reescriben datos sanos solo para añadir valores por defecto
+    }
+    localStorage.setItem(KEY, json);
+    lecturaFallida = false;
+    return true;
+  } catch {
+    return false; // almacenamiento no disponible: la app sigue funcionando en memoria
+  }
+}
+
+// Guardado automático. No devuelve nada: App lo usa como resultado de un useEffect.
+export function save(state) {
+  guardar(state, false);
+}
+
+// Reemplazo confirmado por el usuario (importar). Indica si quedó guardado.
+export function replace(state) {
+  return guardar(state, true);
+}
+
+// Originales conservados y, si sigue sin poder reemplazarse, el que está en la clave principal.
+export function datosRetenidos() {
+  const copias = [];
+  let bloqueado = lecturaFallida;
+  try {
+    for (let n = 1; ; n++) {
+      const copia = localStorage.getItem(claveRecuperacion(n));
+      if (copia == null) break;
+      copias.push(copia);
+    }
+    const raw = localStorage.getItem(KEY);
+    const { danado, futura } = leer(raw);
+    if (danado || futura) {
+      bloqueado = true;
+      if (!copias.includes(raw)) copias.push(raw);
+    }
+  } catch {
+    bloqueado = true;
+  }
+  return { copias, bloqueado };
 }
 
 export const today = () => {
@@ -65,17 +238,39 @@ export function racha(historial) {
 }
 const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-export function exportJSON(state) {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+function descargar(texto, type, nombre) {
+  const blob = new Blob([texto], { type });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `reto28-copia-${today()}.json`;
+  a.download = nombre;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+export function exportJSON(state) {
+  descargar(JSON.stringify(state, null, 2), 'application/json', `reto28-copia-${today()}.json`);
+}
+
+// Sin interpretar ni reformatear: el original puede no ser JSON válido.
+export function exportOriginal(raw, n) {
+  descargar(raw, 'text/plain', `reto28-original-${n}-${today()}.txt`);
+}
+
+// Valida el archivo completo sin modificar nada. Los campos que faltan toman su valor
+// por defecto (salvo `version` y `completados`, ya obligatorios); lo inválido se rechaza.
 export async function importJSON(file) {
-  const data = JSON.parse(await file.text());
-  if (!data || data.version !== 1 || typeof data.completados !== 'object') throw new Error('Archivo no válido');
-  return { ...empty(), ...data };
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    throw new Error('No contiene JSON válido.');
+  }
+  if (!esObjeto(data)) throw new Error('No es una copia de seguridad de la app.');
+  if (data.version !== 1) throw new Error('La versión de la copia no es compatible.');
+  if (!esObjeto(data.completados)) throw new Error('Datos no válidos en: completados.');
+  const { state, errores } = normalizar(data);
+  if (errores.length) {
+    throw new Error(`Datos no válidos en: ${errores.slice(0, 3).join(', ')}${errores.length > 3 ? '…' : ''}.`);
+  }
+  return state;
 }
