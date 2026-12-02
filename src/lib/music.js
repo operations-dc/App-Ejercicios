@@ -186,7 +186,8 @@ class Music {
   // Redoble de semicorcheas con crescendo (un compás) antes de entrar en trabajo.
   // Se llama desde el intervalo del temporizador (nunca desde un actualizador de estado).
   roll() {
-    if (!this.playing) return;
+    // Sin sonar (reloj congelado) se descarta: varios redobles atrasados se superpondrían al reanudar.
+    if (!this.playing || this.ctx.state !== 'running') return;
     this.rolls = (this.rolls || 0) + 1;
     const t0 = Math.max(this.ctx.currentTime + 0.02, this.next);
     for (let i = 0; i < 16; i++) this.snare(t0 + i * this.stepDur, 0.05 + (0.2 * i) / 15, false);

@@ -94,8 +94,10 @@ export function onDuck(fn) {
   duckHandler = fn;
 }
 
+// Con el contexto sin sonar (suspended/interrupted) el reloj está congelado: un pitido
+// programado ahora se acumularía y sonaría de golpe con los demás al reanudar. Se descarta.
 export function beep(freq = 880, dur = 0.12) {
-  if (!ctx) return;
+  if (!ctx || ctx.state !== 'running') return;
   const o = ctx.createOscillator();
   const g = ctx.createGain();
   o.frequency.value = freq;

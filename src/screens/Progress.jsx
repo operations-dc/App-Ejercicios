@@ -9,7 +9,7 @@ const fecha = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('es-ES', {
 
 // Parte de servicio (EX-006) con datos reales: misiones del ciclo, estadísticas,
 // peso, historial y copia de seguridad (exportar/importar/reiniciar reales).
-export default function Progress({ state, setState }) {
+export default function Progress({ state, setState, guardadoFallido = false }) {
   const fileRef = useRef(null);
   const [kg, setKg] = useState('');
   const totalMin = Math.round(state.historial.reduce((s, h) => s + (h.duracionSeg || 0), 0) / 60);
@@ -118,7 +118,7 @@ export default function Progress({ state, setState }) {
       <section className="svc-block backup" aria-labelledby="h-backup">
         <div className="block-h"><h2 id="h-backup">Copia de seguridad</h2><span className="code">Local</span></div>
         <p>Los datos se guardan solo en este dispositivo. Exporta una copia de vez en cuando.</p>
-        {bloqueado && (
+        {(bloqueado || guardadoFallido) && (
           <p role="alert">Los cambios no se están guardando: no se pueden leer o reemplazar con seguridad los datos de este dispositivo. Exporta una copia antes de cerrar la app.</p>
         )}
         {copias.length > 0 && <p>Hay datos originales que la app no pudo usar por completo. Se conservan sin cambios y puedes exportarlos.</p>}

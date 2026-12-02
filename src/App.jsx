@@ -5,7 +5,9 @@ import Session from './screens/Session.jsx';
 import Done from './screens/Done.jsx';
 import Library from './screens/Library.jsx';
 import Progress from './screens/Progress.jsx';
-import { load, save, today } from './lib/storage.js';
+import { guardadoFallido, load, save, saveNow, today } from './lib/storage.js';
+import { completarParte, crearParte } from './lib/pending-report.js';
+import { workoutFor } from './data/plan.js';
 import { unlockAudio } from './lib/audio.js';
 
 // Navegación numerada EX-006: 01 Base · 02 Manual (ejercicios) · 03 Parte (progreso).
@@ -21,9 +23,36 @@ export default function App() {
   const [diaAbierto, setDiaAbierto] = useState(null);
   const [toast, setToast] = useState(null);
   const [sesion, setSesion] = useState(null); // workout en curso
-  const [fin, setFin] = useState(null); // { workout, duracionSeg }
 
-  useEffect(() => save(state), [state]);
+  const [falloGuardado, setFalloGuardado] = useState(false);
+
+  // Parte pendiente (R2): vive en state.parte (validado al cargar) y se guarda en el acto.
+  // `stateRef` permite decidir y escribir de forma síncrona en el evento, fuera de updaters.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const parte = state.parte;
+  // null · 'no-durable' (el parte no llegó a guardarse: cerrar lo pierde) · 'reintentar'
+  // (guardado final fallido; el parte pendiente sí sigue guardado en el dispositivo).
+  const [avisoParte, setAvisoParte] = useState(null);
+  const parteDurable = useRef(!!state.parte); // recuperado del almacenamiento al abrir
+
+  // Guarda y refleja el resultado como estado (re-renderiza el Parte si está abierto).
+  // El efecto no devuelve nada: un booleano no es una función de limpieza válida.
+  // Parte aún no duradero (falló su guardado inicial): el reintento automático usa el booleano
+  // real de saveNow. Si guarda, el parte pasa a duradero y solo se retira el aviso 'no-durable'
+  // (ya no es cierto). No se deduce de guardadoFallido(): un rechazo protegido devuelve false
+  // sin marcarlo. Un fallo no toca nada; el resto de cambios sigue con save(state).
+  useEffect(() => {
+    if (state.parte && !parteDurable.current) {
+      if (saveNow(state)) {
+        parteDurable.current = true;
+        setAvisoParte((a) => (a === 'no-durable' ? null : a));
+      }
+    } else {
+      save(state);
+    }
+    setFalloGuardado(guardadoFallido());
+  }, [state]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 2200);
@@ -41,21 +70,40 @@ export default function App() {
 
   const cambiarAjustes = (cambios) => setState((s) => ({ ...s, ajustes: { ...s.ajustes, ...cambios } }));
 
+  // Al terminar de verdad: el parte se escribe ANTES de mostrar «Misión cumplida».
+  const terminarSesion = (workout, duracionSeg) => {
+    const actual = stateRef.current;
+    const next = { ...actual, parte: crearParte(actual, workout, duracionSeg, today()) };
+    const ok = saveNow(next);
+    parteDurable.current = ok;
+    stateRef.current = next;
+    setFalloGuardado(guardadoFallido());
+    setAvisoParte(ok ? null : 'no-durable');
+    setState(next);
+    setSesion(null);
+  };
+
+  // «Guardar parte»: append + desbloqueo + borrado del parte en una sola escritura. Solo si
+  // queda guardada se cierra el parte; si falla, todo sigue igual (memoria y almacenamiento).
   const guardarSesion = (sensacion) => {
-    const { workout, duracionSeg } = fin;
-    const registro = { fecha: today(), duracionSeg, sensacion };
-    setState((s) => ({
-      ...s,
-      completados: { ...s.completados, [workout.dia]: s.completados[workout.dia] || registro },
-      historial: [...s.historial, { ...registro, ciclo: workout.ciclo, dia: workout.dia }],
-    }));
-    setFin(null);
+    const next = completarParte(stateRef.current, sensacion);
+    if (!next) return; // ya guardado (doble toque/reentrada) o sin parte válido
+    const ok = saveNow(next);
+    setFalloGuardado(guardadoFallido());
+    if (!ok) {
+      setAvisoParte(parteDurable.current ? 'reintentar' : 'no-durable');
+      return;
+    }
+    stateRef.current = next;
+    parteDurable.current = false;
+    setAvisoParte(null);
+    setState(next);
     setTab('reto');
   };
 
   // Con un diálogo de pantalla completa abierto, el fondo queda inerte (sin foco ni clic)
   // y oculto a lectores de pantalla. Al cerrarse todos, el foco vuelve a la sección activa.
-  const overlay = !!(diaAbierto || sesion || fin);
+  const overlay = !!(diaAbierto || sesion || parte);
   const baseRef = useRef(null);
   const hadOverlay = useRef(false);
   useEffect(() => {
@@ -77,7 +125,7 @@ export default function App() {
         <main className="o28-main">
           {tab === 'reto' && <Home state={state} setState={setState} onOpenDay={abrirDia} />}
           {tab === 'ejercicios' && <Library />}
-          {tab === 'progreso' && <Progress state={state} setState={setState} />}
+          {tab === 'progreso' && <Progress state={state} setState={setState} guardadoFallido={falloGuardado} />}
         </main>
 
         <nav className="o28-nav" aria-label="Navegación principal">
@@ -115,13 +163,18 @@ export default function App() {
           ajustes={state.ajustes}
           onAjustes={cambiarAjustes}
           onExit={() => setSesion(null)}
-          onFinish={(duracionSeg) => {
-            setFin({ workout: sesion, duracionSeg });
-            setSesion(null);
-          }}
+          onFinish={(duracionSeg) => terminarSesion(sesion, duracionSeg)}
         />
       )}
-      {fin && <Done workout={fin.workout} duracionSeg={fin.duracionSeg} onSave={guardarSesion} />}
+      {parte && !sesion && (
+        <Done
+          workout={workoutFor(parte.dia, parte.ciclo)}
+          duracionSeg={parte.duracionSeg}
+          fecha={parte.fecha}
+          aviso={avisoParte}
+          onSave={guardarSesion}
+        />
+      )}
     </div>
   );
 }

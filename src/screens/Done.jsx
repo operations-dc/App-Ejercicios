@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { ScreenDialog } from '../components/ui.jsx';
 import { codigo } from '../data/military.js';
-import { today } from '../lib/storage.js';
 import { pad2 } from './Home.jsx';
 
 const SENSACIONES = [
@@ -10,18 +9,26 @@ const SENSACIONES = [
   { id: 'duro', label: 'Duro' },
 ];
 
-// Parte de misión: datos reales de la sesión recién terminada. Guardar usa el flujo existente.
-// Sin Escape: el parte solo se cierra guardándolo (no se pierde la sesión cumplida).
-export default function Done({ workout, duracionSeg, onSave }) {
+const AVISOS = {
+  'no-durable':
+    'No se pudo guardar este parte en el dispositivo: si cierras la app ahora, la misión se perderá. La siguiente misión no se ha desbloqueado. Pulsa «Guardar parte» para intentarlo de nuevo.',
+  reintentar:
+    'No se pudo guardar el parte: la misión no se ha registrado ni se ha desbloqueado la siguiente. El parte pendiente sigue guardado en el dispositivo. Pulsa «Guardar parte» para intentarlo de nuevo.',
+};
+
+// Parte de misión: datos reales de la sesión terminada (también si se recupera al reabrir).
+// La fecha es la del final de la misión. Sin Escape: el parte solo se cierra al quedar guardado.
+export default function Done({ workout, duracionSeg, fecha, aviso = null, onSave }) {
   const [sens, setSens] = useState(null);
   const min = Math.max(1, Math.round(duracionSeg / 60));
   return (
     <ScreenDialog label="Misión cumplida" data-screen="done">
       <div className="o28-scroll">
         <div className="svc-head">
-          <div className="code">Parte de misión · {today()}</div>
+          <div className="code">Parte de misión · {fecha}</div>
           <h1>Misión cumplida</h1>
           <p>Registra cómo te ha ido y guarda el parte.</p>
+          {aviso && AVISOS[aviso] && <p role="alert" data-aviso="parte">{AVISOS[aviso]}</p>}
         </div>
 
         <div className="brief-hero">

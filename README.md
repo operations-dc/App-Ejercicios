@@ -13,7 +13,7 @@ App web instalable (PWA) para entrenar todos los días en casa, sin material. In
 - **38 ejercicios** con técnica y versión más fácil. **Piloto limitado:** solo flexión, zancada hacia atrás, marcha y sentadilla tienen vídeo (sin audio) y póster; los otros 34 mantienen su guía animada SVG. La plancha queda pendiente (sin vídeo válido). En el Manual hay un filtro Todos / Vídeos (4). Si un vídeo falla se muestra su imagen estática con aviso, nunca otro ejercicio. No es una renovación completa del catálogo ni una certificación profesional de técnica.
 - **Música**: generada en la propia app (Web Audio, sin licencias) que sube de intensidad en el circuito y se suaviza en los descansos; o modo *Uso mi música*, que se mezcla con Spotify/Apple Music sin cortarla. La música baja sola cuando habla la voz.
 - **Progreso**: racha de días seguidos, historial con sensación (fácil/bien/duro), registro y gráfico de peso.
-- **Datos locales** (localStorage) con exportación/importación a JSON.
+- **Datos locales** (localStorage) con exportación/importación a JSON. El parte de una misión terminada se guarda como pendiente y reaparece al volver a abrir la app; **Guardar parte** registra la misión una sola vez, con su fecha de finalización. Si el almacenamiento falla, la app avisa y permite reintentar sin dar la misión por guardada.
 - Funciona sin conexión después de una primera carga completa, incluidos los 4 vídeos, sus pósteres y las fuentes locales. No borres los datos del sitio para actualizarla: eso también elimina el progreso local.
 
 ## Plan de entrenamiento
@@ -39,6 +39,8 @@ npm ci
 npm run dev      # servidor local
 npm run build    # genera dist/
 ```
+
+QA local (tests Node sin dependencias, smoke en Chrome, sondas y prueba en iPhone): ver [docs/v1-cierre.md](docs/v1-cierre.md).
 
 Estructura:
 

@@ -1,5 +1,6 @@
 // Capa de datos. Todo vive en localStorage del dispositivo.
 // Aislada aquí para poder migrar a un backend (p. ej. Supabase) sin tocar la UI.
+import { validarParte } from './pending-report.js';
 
 const KEY = 'reto28.v1';
 
@@ -108,6 +109,12 @@ function normalizar(data) {
     pesos: lista('pesos', { fecha: esFecha, kg: esKg }),
     ajustes: grupo('ajustes', { musica: esClave(MUSICA), voz: (v) => typeof v === 'boolean' }),
   };
+  // Parte pendiente (R2), opcional. Dañado o desfasado respecto al historial/campaña: no se
+  // restaura y cuenta como dato descartado (el original se copia antes de reemplazarlo).
+  if (state.parte !== undefined && !validarParte(state.parte, state)) {
+    errores.push('parte');
+    delete state.parte;
+  }
   return { state, errores };
 }
 
@@ -160,6 +167,13 @@ function conservar(raw) {
   }
 }
 
+// Fallo ordinario del último guardado (p. ej. cuota llena). Distinto de los datos
+// retenidos (lectura fallida / versión futura / dañado), que informa datosRetenidos().
+// Solo un guardado correcto lo limpia.
+let fallido = false;
+
+export const guardadoFallido = () => fallido;
+
 function guardar(state, confirmado) {
   try {
     const json = JSON.stringify(state);
@@ -169,19 +183,29 @@ function guardar(state, confirmado) {
     if (previo.danado || previo.futura || (lecturaFallida && raw != null)) {
       if (!conservar(raw)) return false; // sin copia del original no se reemplaza
     } else if (raw != null && JSON.stringify(previo.state) === json) {
+      fallido = false;
       return true; // sin cambios: no se reescriben datos sanos solo para añadir valores por defecto
     }
     localStorage.setItem(KEY, json);
     lecturaFallida = false;
+    fallido = false;
     return true;
   } catch {
+    fallido = true;
     return false; // almacenamiento no disponible: la app sigue funcionando en memoria
   }
 }
 
-// Guardado automático. No devuelve nada: App lo usa como resultado de un useEffect.
+// Guardado automático. No devuelve nada: App lo usa dentro de un useEffect y lee guardadoFallido().
 export function save(state) {
   guardar(state, false);
+}
+
+// Guardado inmediato con las mismas protecciones que el automático (no reemplaza datos de una
+// versión futura ni tras una lectura fallida; copia y relee el original dañado antes de
+// reemplazarlo). Indica si quedó guardado. Lo usan el parte pendiente y su guardado final.
+export function saveNow(state) {
+  return guardar(state, false);
 }
 
 // Reemplazo confirmado por el usuario (importar). Indica si quedó guardado.
@@ -268,6 +292,8 @@ export async function importJSON(file) {
   if (!esObjeto(data)) throw new Error('No es una copia de seguridad de la app.');
   if (data.version !== 1) throw new Error('La versión de la copia no es compatible.');
   if (!esObjeto(data.completados)) throw new Error('Datos no válidos en: completados.');
+  // Una copia nunca reabre un parte pendiente: se descarta antes de validar el resto.
+  delete data.parte;
   const { state, errores } = normalizar(data);
   if (errores.length) {
     throw new Error(`Datos no válidos en: ${errores.slice(0, 3).join(', ')}${errores.length > 3 ? '…' : ''}.`);
