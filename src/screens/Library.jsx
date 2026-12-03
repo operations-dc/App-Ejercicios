@@ -5,7 +5,7 @@ import { Chip, Sheet } from '../components/ui.jsx';
 import { EXERCISES, PATRONES } from '../data/exercises.js';
 import { hasVideo } from '../data/media.js';
 
-// Manual de campo: los 38 ejercicios reales. Vídeo solo donde existe (piloto de 4); el resto, guía animada.
+// Manual de campo: los 38 ejercicios reales. Vídeo solo donde existe (7 exactos); el resto, guía animada.
 export default function Library() {
   const [sel, setSel] = useState(null);
   const [filtro, setFiltro] = useState('todos');
@@ -24,7 +24,7 @@ export default function Library() {
       <h1 className="stencil mt-2 text-[32px] leading-none">Ejercicios</h1>
       <p className="mt-1 text-base text-sand-300">{total} ejercicios sin material. Toca uno para ver la técnica.</p>
       <p className="mt-2 rounded-sm border-l-[3px] border-brass bg-olive-900 p-2 text-[15px] font-semibold text-sand-200" data-pilot-label>
-        Piloto limitado: {conVideo} ejercicios con vídeo; {total - conVideo} con guía animada. Plancha pendiente.
+        Vídeo en {conVideo} ejercicios; los otros {total - conVideo} con guía animada.
       </p>
       <div role="group" aria-label="Filtrar ejercicios" className="mt-3 flex gap-2">
         {opciones.map(([k, txt]) => (

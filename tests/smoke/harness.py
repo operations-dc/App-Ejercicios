@@ -320,13 +320,41 @@ def timer_secs(page) -> int:
     return int(re.match(r"(\d+)", label).group(1))
 
 
-def open_and_start(page, dia: int):
-    """Abre el briefing de la misión `dia` (debe estar desbloqueada) e inicia la sesión."""
+def open_intro(page, dia: int):
+    """Abre el briefing de la misión `dia` y pulsa «Iniciar»: aparece la intro, aún sin sesión."""
     page.locator(f'[data-dia="{dia}"]').click()
     wait_screen(page, "briefing")
     page.locator('[data-action="start-mission"]').click()
+    wait_screen(page, "intro")
+    # La intro precede a la sesión: ni pantalla de sesión ni temporizador todavía.
+    if page.locator('[data-screen="session"]').count() or page.locator('[role="timer"]').count():
+        raise CheckFailed("la sesión/temporizador existe mientras se muestra la intro")
+    settle_tap_guard(page)
+
+
+# App descarta clics durante TAP_GUARD_MS (350 ms) tras cada transición de la intro para que
+# un doble toque no atraviese a la pantalla siguiente. Los flujos que hacen clics deliberados
+# esperan un poco más; la prueba de doble toque (intro.py) lo comprueba sin esperar.
+TAP_GUARD_WAIT_MS = 450
+
+
+def settle_tap_guard(page):
+    page.wait_for_timeout(TAP_GUARD_WAIT_MS)
+
+
+def skip_intro(page):
+    """«Saltar intro» (gesto del usuario) y espera a la sesión en el paso 0."""
+    page.locator('[data-action="intro-skip"]').click()
     wait_screen(page, "session")
     page.wait_for_selector('[data-screen="session"][data-step-idx="0"]')
+    page.locator('[data-screen="intro"]').wait_for(state="detached", timeout=5000)
+    settle_tap_guard(page)
+
+
+def open_and_start(page, dia: int):
+    """Abre el briefing de la misión `dia` (debe estar desbloqueada), salta la intro e inicia la sesión."""
+    open_intro(page, dia)
+    skip_intro(page)
 
 
 def next_step(page):

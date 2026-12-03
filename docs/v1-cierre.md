@@ -95,12 +95,14 @@ de esquema/fecha.
 |---|---|
 | `tests/fixtures/plan-v1.json` | Tabla escrita a mano: listas de ejercicios, cargas, pasos/segundos/minutos por semana y clase de día (ciclos 1 y 2), y secuencia exacta de los días 1 y 4 del ciclo 1 |
 | `tests/unit/plan.test.mjs` | 56 días (ciclos 1 y 2) contra la tabla; expansión independiente del orden; invariantes; ciclo 3 = ciclo 2 |
-| `tests/unit/catalog.test.mjs` | 38 ejercicios, nombres en inglés, guías SVG finitas, mapa de 4 MP4/4 pósteres leído como texto y comprobado en disco, ausencia de `playbackRate` |
+| `tests/unit/catalog.test.mjs` | 38 ejercicios, nombres en inglés, guías SVG finitas, mapa de 7 MP4/7 pósteres (ruta exacta por id) leído como texto y comprobado en disco, jumping jacks y flexión inclinada sin vídeo, ausencia de `playbackRate` |
+| `tests/unit/intro.test.mjs` | Intro A/B: catálogo y subtítulos literales, alternancia, tabla completa de la máquina de estados, bytes/SHA-256 de los 5 MP4 nuevos y sus pósteres, cableado (entrega síncrona, sin almacenamiento, guarda de doble toque) |
 | `tests/unit/storage.test.mjs` | Estado vacío, datos antiguos, campos desconocidos, fechas imposibles, JSON dañado conservado byte a byte, varias copias, versión futura, fallos de lectura/escritura, copia que no coincide, importación rechazada sin escribir, ida y vuelta de exportación, racha día/mes/año |
 | `tests/unit/audio.test.mjs` | `resume()` correcto/rechazado/lanza/sin efecto/pendiente, `interrupted`, `closed`, bajas de oyentes, voz inglesa (nunca española), ducking, `setAudioSession`, wake lock tardío |
 | `tests/unit/music.test.mjs` | start/stop/flush, contexto cerrado, reloj congelado y salto al presente sin recuperar pasos, redoble, ducking, preset y tempo |
 | `tests/helpers/fake-storage.mjs`, `tests/helpers/audio-mock.mjs` | Mocks sintéticos (sin datos reales) |
-| `tests/check-dist.mjs` | Comprueba un `dist/` ya construido: base, 4 MP4 + 4 pósteres + instructor + fuentes + HTML presentes, idénticos a `public/` y en el precache del SW. Salida 0/1/2 |
+| `tests/check-dist.mjs` | Comprueba un `dist/` ya construido: base, inventario exacto de 7 MP4 + 7 pósteres en `media/`, 2 intros + 2 pósteres en `intro/` (bytes/SHA-256 aprobados), instructor, 3 MP3 aprobados, fuentes y HTML presentes, idénticos a `public/` y en el precache del SW. Salida 0/1/2 |
+| `tests/smoke/intro.py` | Prueba enfocada de la intro y los 7 vídeos (ver `docs/mission-coaches-intro.md`). Salida 0/1/2 |
 | `tests/smoke/harness.py` | Servidor en `127.0.0.1` con puerto libre, Chrome con perfil temporal, bloqueo de red externa, stub de voz silencioso, `dist/` verificado intacto |
 | `tests/smoke/smoke.py` | Smoke del flujo (ver §3). Salida 0/1/2 |
 | `tests/smoke/probes.py` | Sondas R1/R2/R3 (ver §4). Salida 0/3/4/5/1/2/6 (ver §4, «Estados y salida») |
@@ -108,7 +110,7 @@ de esquema/fecha.
 | `tests/smoke/test_probe_logic.py` | Tests `unittest` (solo biblioteca estándar) del clasificador; no lanzan Chrome |
 | `scripts/voice-lines.mjs` | Inventario de frases por stdout; sin audio |
 | `docs/prueba-iphone.md`, `docs/voz-direccion.md`, este archivo | Prueba física, voz y cierre |
-| `package.json` | Solo `scripts`: `test:unit`, `test:dist`, `test:smoke`, `test:probes`, `voice:lines` |
+| `package.json` | Solo `scripts`: `test:unit`, `test:dist`, `test:smoke`, `test:probes`, `test:intro`, `voice:lines` |
 | `README.md` | Un enlace a este documento |
 
 **Históricos:** `scripts/e2e.cjs` y `scripts/e2e-music.cjs` buscan textos que ya no existen
@@ -150,8 +152,9 @@ node scripts/voice-lines.mjs
 ## 3. Smoke: qué cubre y qué no
 
 1. Base con las 4 explicaciones semanales; misión 02 bloqueada (el toque muestra el aviso y no abre briefing).
-2. Manual con 38 ejercicios y filtro «Vídeos» = 4.
-3. Iniciar misión 01 → **pausa** (contador quieto 1,5 s) → **continuar** (el contador baja).
+2. Manual con 38 ejercicios y filtro «Vídeos» = 7.
+3. Iniciar misión 01 (aparece la intro, sin sesión ni temporizador; `harness.open_and_start` pulsa
+   «Saltar intro») → **pausa** (contador quieto 1,5 s) → **continuar** (el contador baja).
 4. AudioContext suspendido de verdad → aparece «Reactivar audio» → lo reanuda.
 5. 37 pasos en orden con «Siguiente»; el último (`pecho`, 30 s) termina con su **tiempo real**.
    Nada se guarda antes de «Guardar parte»; después hay **una** entrada y la 02 se desbloquea.
@@ -163,7 +166,7 @@ node scripts/voice-lines.mjs
    («Sin registrar», «0 registros»); **aceptar** reemplaza los datos y muestra «70.5 kg»;
    reimportar restaura.
 8. **Offline real**: se apaga el servidor y se comprueba que rechaza conexiones; la recarga sale
-   del service worker, conserva el progreso, los 4 MP4 responden `206` a `Range: bytes=0-1023`,
+   del service worker, conserva el progreso, los 7 MP4 de ejercicio y las 2 intros responden `206` a `Range: bytes=0-1023`,
    el vídeo de flexión avanza y la misión 02 arranca.
 9. Falla ante cualquier petición no local o error de página/consola (en offline solo se toleran
    errores de carga de recursos, que se listan como nota). `dist/` se comprueba intacto (sha256).

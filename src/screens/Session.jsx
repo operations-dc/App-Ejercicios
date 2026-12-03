@@ -40,12 +40,14 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
   const lastTick = useRef(null);
   const leftRef = useRef(steps[0].secs);
   const vozRef = useRef(voz);
+  const musicaRef = useRef(musica);
   const pausedRef = useRef(paused);
   const announced = useRef(-1); // último paso anunciado (evita repetir en StrictMode/pausa)
   const advanced = useRef(-1); // último paso ya cerrado (evita doble avance)
   const finishing = useRef(false);
   const mounted = useRef(false);
   vozRef.current = voz;
+  musicaRef.current = musica;
   pausedRef.current = paused;
   const step = steps[idx];
   const ex = EXERCISES[step.exId];
@@ -91,6 +93,12 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
       if (document.visibilityState !== 'visible' || !mounted.current) return;
       keepAwake(true);
       setAudioSt(audioState());
+      music.flush(); // descartar también cargas/cues previos si el navegador omitió statechange
+      // pagehide libera todos los nodos. Al volver visible solo se reconstruyen si el
+      // contexto YA suena y el modo vigente lo permite; nunca resume() automático.
+      if (musicaRef.current === 'app' && !pausedRef.current && audioState() === 'running') {
+        music.start({ bpm: workout.suave ? 112 : 124 });
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -111,14 +119,13 @@ export default function Session({ workout, ajustes, onAjustes, onExit, onFinish 
   // Música: la de la app, la tuya (mezclada) o ninguna.
   useEffect(() => {
     setAudioSession(musica === 'propia' ? 'ambient' : 'playback');
-    onDuck(musica === 'app' ? (d) => music.duck(d) : null);
-    if (musica === 'app' && !paused) music.start({ dia: workout.dia, bpm: workout.suave ? 112 : 124 });
-    else music.stop();
-  }, [musica, paused, workout]);
-
-  useEffect(() => {
-    music.setLevel(nivelMusica(step));
-  }, [step]);
+    // Recordar el estado de voz también en propia/off, sin producir sonido en esos modos.
+    onDuck((d) => music.duck(d));
+    const enabled = musica === 'app' && !paused && audioSt === 'running';
+    if (!enabled) music.stop();
+    music.setStep({ session: steps, steps, index: idx, level: nivelMusica(step), suave: workout.suave });
+    if (enabled) music.start({ bpm: workout.suave ? 112 : 124 });
+  }, [musica, paused, workout, steps, idx, step, audioSt]);
 
   useEffect(() => {
     if (!aviso) return;

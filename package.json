@@ -11,6 +11,7 @@
     "test:dist": "node tests/check-dist.mjs",
     "test:smoke": "python3 -B tests/smoke/smoke.py",
     "test:probes": "python3 -B tests/smoke/probes.py",
+    "test:intro": "python3 -B tests/smoke/intro.py",
     "voice:lines": "node scripts/voice-lines.mjs"
   },
   "dependencies": {

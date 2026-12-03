@@ -54,6 +54,8 @@ R1_SCRIPT = r"""
         kind,
         type: this.type || null,
         detune: this.detune ? this.detune.value : null,
+        loop: !!this.loop,
+        duration: this.buffer ? this.buffer.duration : null,
         when: when === undefined ? null : when,
         at: this.context.currentTime,
         state: this.context.state,

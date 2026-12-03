@@ -16,8 +16,8 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.js',
       injectManifest: {
-        // Incluye fuentes locales, imagen del instructor y los 2 MP4 (1,3 y 1,8 MB).
-        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,mp4}'],
+        // Incluye vídeos y las tres pistas MP3 locales (cada archivo < 3 MiB).
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,mp4,mp3}'],
         // El límite por defecto (2 MiB) es suficiente hoy, pero se fija explícito con margen.
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },

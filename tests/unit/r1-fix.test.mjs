@@ -1,29 +1,25 @@
 // R1: con el AudioContext sin sonar (suspended / interrupted) los pitidos y redobles
-// atrasados se descartan; con el contexto en marcha, tiempo y volumen no cambian.
+// atrasados se descartan; el redoble real usa ahora un buffer corto cancelable.
 // Prueba LÓGICA sobre un AudioContext sintético (no mide sonido real).
-import { test, before, after } from 'node:test';
+import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeAudioContext, installAudioEnv } from '../helpers/audio-mock.mjs';
+import { Music } from '../../src/lib/music.js';
 
 let audio;
 let ctx;
-let n = 0;
-const freshMusic = async () => (await import(`../../src/lib/music.js?r1case=${++n}`)).music;
-const realSetInterval = globalThis.setInterval;
-const realClearInterval = globalThis.clearInterval;
+const freshMusic = () => {
+  const music = new Music({ context: () => ctx, fetcher: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }) });
+  music.setStep({ session: {}, steps: [{ kind: 'prep' }], index: 0, level: 'warm' });
+  return music;
+};
 
 before(async () => {
   installAudioEnv();
-  // music.js importa './audio.js' sin query: se comparte el mismo contexto.
   audio = await import('../../src/lib/audio.js');
-  globalThis.setInterval = () => 1; // schedule() no corre solo
-  globalThis.clearInterval = () => {};
   await audio.unlockAudio();
   ctx = FakeAudioContext.instances[0];
-});
-after(() => {
-  globalThis.setInterval = realSetInterval;
-  globalThis.clearInterval = realClearInterval;
+  ctx.sampleRate = 48000;
 });
 
 const reset = (state, t) => {
@@ -62,38 +58,51 @@ for (const state of ['suspended', 'interrupted']) {
   test(`roll() con contexto '${state}': no se acumulan redobles superpuestos`, async () => {
     reset('running', 1);
     const music = await freshMusic();
-    music.start({ dia: 1, bpm: 124 });
-    const golpes = [];
-    music.snare = (t, vol, dry) => golpes.push({ t, vol, dry });
+    music.start({ bpm: 124 });
     ctx.state = state;
+    const starts = ctx.starts.length;
     music.roll();
     music.roll();
     music.roll();
-    assert.equal(golpes.length, 0, `golpes programados con el reloj parado: ${golpes.length}`);
+    assert.equal(ctx.starts.length, starts, 'ni buffers ni osciladores con el reloj parado');
     assert.ok(!music.rolls, `redobles contados sin sonar: ${music.rolls}`);
     music.stop();
     music.flush();
   });
 }
 
-test('roll() tras reanudar: un único redoble normal (16 golpes, mismo tiempo y crescendo)', async () => {
+test('roll() tras reanudar: un buffer de 16 golpes acotado y sin redobles pendientes', async () => {
   reset('running', 2);
   const music = await freshMusic();
-  music.start({ dia: 1, bpm: 124 });
-  const golpes = [];
-  music.snare = (t, vol, dry) => golpes.push({ t, vol, dry });
+  music.start({ bpm: 124 });
   ctx.state = 'suspended';
   music.roll();
   ctx.state = 'running';
   music.roll();
   assert.equal(music.rolls, 1);
-  assert.equal(golpes.length, 16);
-  const t0 = Math.max(2 + 0.02, music.next);
-  golpes.forEach((g, i) => {
-    assert.ok(Math.abs(g.t - (t0 + i * music.stepDur)) < 1e-9, `golpe ${i}`);
-    assert.ok(Math.abs(g.vol - (0.05 + (0.2 * i) / 15)) < 1e-9, `volumen ${i}`);
-    assert.equal(g.dry, false);
-  });
+  assert.equal(music.stats().cues, 1);
+  const source = [...music.cues][0].source;
+  const start = ctx.starts.find((s) => s.node === source);
+  assert.equal(start.when, 2.02);
+  const data = source.buffer.getChannelData(0);
+  assert.ok(source.buffer.duration < 2);
+  let firstPeak = 0;
+  let lastPeak = 0;
+  for (let hit = 0; hit < 16; hit++) {
+    const begin = Math.round(hit * music.stepDur * ctx.sampleRate);
+    const samples = data.slice(begin, begin + Math.floor(0.1 * ctx.sampleRate));
+    const peak = samples.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+    assert.ok(peak > 0 && peak <= 0.14, `golpe ${hit}: pico digital acotado ${peak}`);
+    if (hit === 0) firstPeak = peak;
+    if (hit === 15) lastPeak = peak;
+  }
+  assert.ok(lastPeak > firstPeak);
+  ctx.setState('interrupted');
+  assert.equal(source.disconnected, 1);
+  assert.equal(music.stats().cues, 0);
+  const count = ctx.starts.length;
+  ctx.setState('running');
+  assert.equal(ctx.starts.length, count, 'ningún cue diferido al volver');
   music.stop();
   music.flush();
 });

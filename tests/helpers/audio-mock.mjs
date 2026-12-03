@@ -31,7 +31,8 @@ class FakeSource extends FakeNode {
     this.detune = new FakeParam(0);
     this.type = 'sine';
   }
-  start(when) {
+  start(when, offset) {
+    this.offset = offset;
     this.ctx.starts.push({ node: this, kind: this.kind, when: when ?? null, at: this.ctx.currentTime, state: this.ctx.state });
   }
   stop(when) { this.stopAt = when; }
@@ -55,6 +56,7 @@ export class FakeAudioContext {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set());
     this.listeners.get(type).add(fn);
   }
+  removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
   setState(s) {
     this.state = s;
     for (const fn of this.listeners.get('statechange') || []) fn();
@@ -81,7 +83,13 @@ export class FakeAudioContext {
     n.ratio = new FakeParam(12);
     return n;
   }
-  createBuffer(_ch, len) { const d = new Float32Array(len); return { getChannelData: () => d }; }
+  createBuffer(_ch, len, rate = this.sampleRate) {
+    const d = new Float32Array(len);
+    return { duration: len / rate, getChannelData: () => d };
+  }
+  decodeAudioData(bytes) {
+    return Promise.resolve({ duration: 72, bytes });
+  }
 }
 FakeAudioContext.instances = [];
 FakeAudioContext.initialState = 'suspended';

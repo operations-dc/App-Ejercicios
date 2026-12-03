@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Smoke local de Operación 28 sobre un build en 127.0.0.1.
 
-Flujo: Base/Manual → iniciar misión 01 → pausar/continuar → recuperar audio →
+Flujo: Base/Manual (7 vídeos) → iniciar misión 01 (intro previa saltada con «Saltar intro»,
+ver harness.open_and_start; la intro completa se prueba en intro.py) → pausar/continuar → recuperar audio →
 recorrer los 37 pasos (el último con su tiempo real) → guardar parte → desbloqueo de la 02 →
 exportar / importar (inválido y válido) → recarga SIN servidor (SW) → vídeos con Range 206.
 
@@ -22,8 +23,10 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as h  # noqa: E402
+import soundtrack  # noqa: E402
 
-VIDEOS = ["flexion.mp4", "zancada-atras.mp4", "marcha.mp4", "sentadilla.mp4"]
+VIDEOS = ["flexion.mp4", "zancada-atras.mp4", "marcha.mp4", "sentadilla.mp4", "plancha.mp4", "buenos_dias.mp4", "puente_gluteo.mp4"]
+INTROS = ["intro/intro-a.mp4", "intro/intro-b.mp4"]
 
 
 def run():
@@ -36,7 +39,9 @@ def run():
     with sync_playwright() as pw, h.LocalServer(dist, base) as server:
         browser = h.Browser(pw, headless=os.environ.get("HEADED") != "1")
         try:
+            soundtrack.preflight(browser, server)
             ctx, guard = browser.new_context(server)
+            ctx.add_init_script(soundtrack.INIT_SCRIPT)
             page = guard.attach(ctx.new_page())
             dialogs = []
             confirm_policy = {"accept": True}  # se cambia a False solo para el caso «Cancelar»
@@ -51,7 +56,7 @@ def run():
             page.on("dialog", on_dialog)
 
             # 1 · Base y Manual --------------------------------------------------
-            page.goto(server.url)
+            page.goto(server.url + "?qa=1")
             h.wait_screen(page, "base")
             if not h.h264_supported(page):
                 raise h.NotRun("este Chrome no reproduce H.264 (MP4): usa Google Chrome vía CHROME_PATH")
@@ -65,7 +70,7 @@ def run():
             page.locator('[data-tab="ejercicios"]').click()
             h.check(page.locator("button[data-ex]").count() == 38, "Manual: 38 ejercicios")
             page.locator('[data-filter="videos"]').click()
-            h.check(page.locator("button[data-ex]").count() == 4, "Manual: filtro Vídeos = 4")
+            h.check(page.locator("button[data-ex]").count() == 7, "Manual: filtro Vídeos = 7")
             page.locator('[data-tab="reto"]').click()
             h.wait_screen(page, "base")
 
@@ -203,11 +208,12 @@ def run():
             h.wait_screen(page, "base")
             h.check(h.storage(page) == exportado, "recarga offline: progreso conservado")
             h.check(page.locator('[data-dia="2"]').get_attribute("aria-disabled") is None, "recarga offline: 02 sigue desbloqueada")
-            for v in VIDEOS:
+            soundtrack.offline_files(page)
+            for v in [f"media/{x}" for x in VIDEOS] + INTROS:
                 res = page.evaluate(
                     "async (u) => { const r = await fetch(u, { headers: { Range: 'bytes=0-1023' } });"
                     " const b = await r.arrayBuffer(); return [r.status, r.headers.get('content-range'), b.byteLength]; }",
-                    f"media/{v}",
+                    v,
                 )
                 h.check(res[0] == 206 and res[2] == 1024 and (res[1] or "").startswith("bytes 0-1023/"), f"offline Range {v}: {res}")
             page.locator('[data-tab="ejercicios"]').click()
@@ -221,6 +227,7 @@ def run():
             page.keyboard.press("Escape")
             page.locator('[data-tab="reto"]').click()
             h.open_and_start(page, 2)
+            soundtrack.first_bag(page, "offline soundtrack")
             page.locator('button[aria-label="Salir a base"]').click()
             page.locator('[data-screen="session"]').wait_for(state="detached", timeout=5000)
             print("ok   offline: la misión 02 arranca y se puede salir", flush=True)

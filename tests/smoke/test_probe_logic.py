@@ -80,6 +80,15 @@ class R1Spread(unittest.TestCase):
         self.assertIsNone(s["beeps_parados_spread_s"])
         self.assertEqual(s["beeps_parados"], 0)
 
+    def test_summarize_redobles_buffer_sin_confundir_banda_sonora(self):
+        starts = [{"kind": "noise", "loop": False, "duration": 1.94,
+                   "when": 7.3, "at": 7.25, "state": "interrupted"} for _ in range(3)]
+        starts += [{"kind": "noise", "loop": True, "duration": 72,
+                    "when": 7.3, "at": 7.25, "state": "interrupted"} for _ in range(5)]
+        result = pl.r1_summarize(starts, 0.3, True, True, True)
+        self.assertEqual(result["max_redobles_superpuestos"], 3)
+        self.assertEqual(result["inicios_parados"], 8)
+
     def test_summarize_conserva_precision(self):
         s = pl.r1_summarize([], 0.123456789, False, True, None)
         self.assertEqual(s["peak"], 0.123456789)

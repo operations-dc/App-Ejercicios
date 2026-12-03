@@ -8,7 +8,11 @@ import Progress from './screens/Progress.jsx';
 import { guardadoFallido, load, save, saveNow, today } from './lib/storage.js';
 import { completarParte, crearParte } from './lib/pending-report.js';
 import { workoutFor } from './data/plan.js';
-import { unlockAudio } from './lib/audio.js';
+import { introForLaunch } from './data/intro.js';
+import MissionIntro from './components/MissionIntro.jsx';
+
+// Ventana breve tras cada transición de la intro en la que se descarta un segundo clic.
+const TAP_GUARD_MS = 350;
 
 // Navegación numerada EX-006: 01 Base · 02 Manual (ejercicios) · 03 Parte (progreso).
 const TABS = [
@@ -23,6 +27,27 @@ export default function App() {
   const [diaAbierto, setDiaAbierto] = useState(null);
   const [toast, setToast] = useState(null);
   const [sesion, setSesion] = useState(null); // workout en curso
+  // Intro previa (solo en memoria, nunca en el almacenamiento): { key, clip, workout }.
+  // Alterna A/B en cada lanzamiento de misión mientras la app sigue abierta.
+  const [intro, setIntro] = useState(null);
+  const lanzamientos = useRef(0);
+  // Doble toque: briefing «Iniciar», intro «Saltar/Empezar» y los controles de la sesión
+  // comparten posición. Durante TAP_GUARD_MS tras cada transición, el segundo clic se
+  // descarta en captura (antes de React) para que no salte la intro ni pause la sesión.
+  const bloqueoClic = useRef(0);
+  useEffect(() => {
+    const stop = (e) => {
+      if (performance.now() < bloqueoClic.current) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('click', stop, true);
+    return () => window.removeEventListener('click', stop, true);
+  }, []);
+  const protegerToque = () => {
+    bloqueoClic.current = performance.now() + TAP_GUARD_MS;
+  };
 
   const [falloGuardado, setFalloGuardado] = useState(false);
 
@@ -103,7 +128,7 @@ export default function App() {
 
   // Con un diálogo de pantalla completa abierto, el fondo queda inerte (sin foco ni clic)
   // y oculto a lectores de pantalla. Al cerrarse todos, el foco vuelve a la sección activa.
-  const overlay = !!(diaAbierto || sesion || parte);
+  const overlay = !!(diaAbierto || intro || sesion || parte);
   const baseRef = useRef(null);
   const hadOverlay = useRef(false);
   useEffect(() => {
@@ -151,9 +176,30 @@ export default function App() {
           onAjustes={cambiarAjustes}
           onClose={() => setDiaAbierto(null)}
           onStart={(w) => {
-            unlockAudio(); // dentro del toque: iOS lo exige para sonar
+            // Primero la intro: la sesión (reloj, voz, pitidos, música) aún no existe.
+            // El desbloqueo de audio va en el toque que cierra la intro (Saltar / Empezar).
+            const n = lanzamientos.current++;
+            protegerToque();
             setDiaAbierto(null);
-            setSesion(w);
+            setIntro({ key: n, clip: introForLaunch(n), workout: w });
+          }}
+        />
+      )}
+      {intro && !sesion && (
+        <MissionIntro
+          key={intro.key}
+          clip={intro.clip}
+          workout={intro.workout}
+          ajustes={state.ajustes}
+          onStart={() => {
+            protegerToque();
+            setIntro(null);
+            setSesion(intro.workout);
+          }}
+          onBack={() => {
+            protegerToque();
+            setIntro(null);
+            setDiaAbierto(intro.workout.dia);
           }}
         />
       )}

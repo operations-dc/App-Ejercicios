@@ -63,8 +63,12 @@ def r1_summarize(starts, peak, suspend: bool, frozen_ok: bool, resumed) -> dict:
     parados = [s for s in starts if s.get("state") != "running"]
     beeps = [s for s in starts if s.get("kind") == "osc" and s.get("when") is None]
     beeps_parados = [s for s in beeps if s.get("state") != "running"]
-    redobles = [s for s in parados if s.get("kind") == "osc" and s.get("type") == "triangle"
-                and s.get("detune") == 0 and s.get("when") is not None]
+    # Motor actual: un buffer no-loop de ~2 s por redoble. Conservar también el detector
+    # de cajas triangle del motor anterior para comparar regresiones contra la base.
+    redobles = [s for s in parados if s.get("when") is not None and (
+        (s.get("kind") == "osc" and s.get("type") == "triangle" and s.get("detune") == 0)
+        or (s.get("kind") == "noise" and s.get("loop") is False
+            and _num(s.get("duration")) and 1 < s["duration"] < 3))]
     grupos: dict = {}
     for s in redobles:
         k = round(s["when"], 3)  # agrupación por instante (no es un umbral)
