@@ -102,11 +102,11 @@ def preflight(browser, server):
                 loaded(page, "online siguiente trabajo")
         rest = loaded(page, "online descanso")
         h.check(rest["stats"]["track"] == previous and rest["starts"] == count, "descanso conserva fuente y pista anterior")
-        h.check(rest["stats"]["gain"] < 0.13, "descanso baja ganancia")
+        h.check(rest["stats"]["gain"] == 0.18 and rest["stats"]["gain"] < 0.28, "descanso baja ganancia")
         h.next_step(page)
         work = loaded(page, "online circuito")
         chosen = work["stats"]["track"]
-        h.check(chosen != previous and work["stats"]["gain"] == 0.28, "nuevo trabajo cambia una vez y ajusta fase")
+        h.check(chosen != previous and work["stats"]["gain"] == 0.60, "nuevo trabajo cambia una vez y ajusta fase")
         page.locator('button[aria-label="Anterior"]').click()
         back_rest = loaded(page, "online Anterior al descanso")
         h.check(back_rest["stats"]["track"] == previous, "Anterior restaura la pista del descanso, no la futura")

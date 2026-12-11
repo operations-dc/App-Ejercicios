@@ -5,7 +5,9 @@ import { getCtx } from './audio.js';
 export const TRACKS = ['tactical', 'epic', 'metal'];
 const BASE = import.meta.env?.BASE_URL || '/';
 const FADE = 0.35;
-const LEVELS = { work: 0.28, warm: 0.13, rest: 0.085, calm: 0.07 };
+const LEVELS = { work: 0.60, warm: 0.28, rest: 0.18, calm: 0.15 };
+// El redoble conserva el sobre publicado, independiente del refuerzo de las pistas.
+const CUE_LEVELS = { work: 0.28, warm: 0.13, rest: 0.085, calm: 0.07 };
 
 export class ShuffleBag {
   constructor(random = Math.random) {
@@ -85,14 +87,21 @@ export class Music {
 
   targetGain() {
     const base = LEVELS[this.level] ?? LEVELS.calm;
+    return Math.min(base, this.suave ? 0.22 : base) * (this.ducked ? 0.3 : 1);
+  }
+
+  targetCueGain() {
+    const base = CUE_LEVELS[this.level] ?? CUE_LEVELS.calm;
     return Math.min(base, this.suave ? 0.1 : base) * (this.ducked ? 0.3 : 1);
   }
 
   updateGain() {
     if (!this.master || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
-    this.master.gain.cancelScheduledValues(t);
-    this.master.gain.setTargetAtTime(this.targetGain(), t, this.ducked ? 0.05 : 0.12);
+    for (const [bus, target] of [[this.master, this.targetGain()], [this.cueMaster, this.targetCueGain()]]) {
+      bus.gain.cancelScheduledValues(t);
+      bus.gain.setTargetAtTime(target, t, this.ducked ? 0.05 : 0.12);
+    }
   }
 
   duck(on) {
@@ -118,6 +127,9 @@ export class Music {
     this.master = ctx.createGain();
     this.master.gain.value = this.targetGain();
     this.master.connect(ctx.destination);
+    this.cueMaster = ctx.createGain();
+    this.cueMaster.gain.value = this.targetCueGain();
+    this.cueMaster.connect(ctx.destination);
     this.playing = true;
     this.stateChange = () => {
       if (ctx.state !== 'running') this.flush();
@@ -245,10 +257,13 @@ export class Music {
   }
 
   stop(fade = FADE) {
-    if (!this.playing && !this.master && fade > 0) return;
+    if (!this.playing && !this.master && !this.cueMaster && fade > 0) return;
     this.invalidate();
     this.playing = false;
     this.clearCues();
+    // Los cues se cortan ya; solo las pistas conservan su fade de salida.
+    this.cueMaster?.disconnect();
+    this.cueMaster = null;
     if (!this.ctx) return;
     for (const voice of [...this.retiring]) this.release(voice);
     if (this.active) this.retire(this.active, Math.max(0, Math.min(FADE, fade)));
@@ -286,7 +301,7 @@ export class Music {
   // Un buffer corto de percusión, no otra banda musical. Se corta entero, incluidos
   // sus golpes futuros, al pausar/interrumpir (guarda R1).
   roll() {
-    if (!this.playing || this.ctx.state !== 'running' || !this.master) return;
+    if (!this.playing || this.ctx.state !== 'running' || !this.cueMaster) return;
     this.clearCues();
     const ctx = this.ctx;
     const duration = this.stepDur * 15 + 0.12;
@@ -304,7 +319,7 @@ export class Music {
     }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.master);
+    source.connect(this.cueMaster);
     const cue = { source, cleanup: () => {
       source.onended = null;
       try { source.stop(); } catch { /* ya terminado */ }

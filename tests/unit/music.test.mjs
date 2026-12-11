@@ -115,27 +115,205 @@ test('fase y movilidad suaves; duck persiste en decode, cambios y reinicio', asy
   music.duck(true);
   music.start();
   await tick();
-  assert.equal(music.master.gain.value, 0.28 * 0.3);
+  assert.equal(music.master.gain.value, 0.60 * 0.3);
   const master = music.master;
   select(3, 'work');
   await tick();
   assert.equal(music.master, master);
-  assert.equal(music.targetGain(), 0.28 * 0.3);
+  assert.equal(music.targetGain(), 0.60 * 0.3);
+  assert.deepEqual(master.gain.calls.at(-1), ['target', 0.60 * 0.3, ctx.currentTime, 0.05]);
   music.duck(false);
   const work = music.targetGain();
-  for (const phase of ['warm', 'rest', 'calm']) {
+  assert.equal(work, 0.60);
+  assert.deepEqual(master.gain.calls.at(-1), ['target', 0.60, ctx.currentTime, 0.12]);
+  for (const [phase, gain] of [['warm', 0.28], ['rest', 0.18], ['calm', 0.15]]) {
     music.setLevel(phase);
     assert.ok(music.targetGain() < work);
+    assert.equal(music.targetGain(), gain);
+    assert.deepEqual(master.gain.calls.at(-1), ['target', gain, ctx.currentTime, 0.12]);
+    music.duck(true);
+    assert.equal(music.targetGain(), gain * 0.3);
+    assert.deepEqual(master.gain.calls.at(-1), ['target', gain * 0.3, ctx.currentTime, 0.05]);
+    music.duck(false);
+    assert.equal(music.targetGain(), gain);
+    assert.deepEqual(master.gain.calls.at(-1), ['target', gain, ctx.currentTime, 0.12]);
   }
   select(3, 'work', true);
-  assert.equal(music.targetGain(), 0.1);
+  assert.equal(music.targetGain(), 0.22);
+  for (const [phase, gain] of [['work', 0.22], ['warm', 0.22], ['rest', 0.18], ['calm', 0.15]]) {
+    music.setLevel(phase);
+    assert.equal(music.targetGain(), gain);
+    assert.deepEqual(master.gain.calls.at(-1), ['target', gain, ctx.currentTime, 0.12]);
+    music.duck(true);
+    assert.equal(music.targetGain(), gain * 0.3);
+    assert.deepEqual(master.gain.calls.at(-1), ['target', gain * 0.3, ctx.currentTime, 0.05]);
+    music.duck(false);
+    assert.equal(music.targetGain(), gain);
+    assert.deepEqual(master.gain.calls.at(-1), ['target', gain, ctx.currentTime, 0.12]);
+  }
+  music.setLevel('work');
   music.duck(true);
   music.stop();
   music.start();
   await tick();
-  assert.equal(music.master.gain.value, 0.1 * 0.3);
+  assert.equal(music.master.gain.value, 0.22 * 0.3);
   assert.ok(ctx.nodes.filter((n) => n.kind === 'osc').length === 0);
 });
+
+// Valores publicados del redoble, no derivados de los nuevos niveles de las pistas.
+const cuePhases = [['work', 0.60, 0.28], ['warm', 0.28, 0.13], ['rest', 0.18, 0.085],
+  ['calm', 0.15, 0.07], ['unknown', 0.15, 0.07]];
+
+for (const suave of [false, true]) {
+  for (const ducked of [false, true]) {
+    for (const [phase, trackGain, publishedCueGain] of cuePhases) {
+      test(`salida efectiva del redoble ${phase}, suave=${suave}, duck=${ducked}`, async (t) => {
+        const { ctx, music, select } = setup(t);
+        select(0, phase, suave);
+        music.duck(ducked);
+        music.start();
+        await tick();
+        music.roll();
+        const source = [...music.cues][0].source;
+        // Camino completo y único a salida: nunca atraviesa el master reforzado.
+        assert.deepEqual(source.outputs, [music.cueMaster]);
+        assert.deepEqual(music.cueMaster.outputs, [ctx.destination]);
+        assert.notEqual(music.cueMaster, music.master);
+        assert.deepEqual(music.active.source.outputs, [music.active.gain]);
+        assert.deepEqual(music.active.gain.outputs, [music.master]);
+        assert.deepEqual(music.master.outputs, [ctx.destination]);
+        assert.deepEqual(ctx.nodes.filter((n) => n.outputs.includes(ctx.destination)), [music.master, music.cueMaster]);
+        const factor = ducked ? 0.3 : 1;
+        assert.equal(source.outputs[0].gain.value, Math.min(publishedCueGain, suave ? 0.1 : publishedCueGain) * factor);
+        assert.equal(music.master.gain.value, Math.min(trackGain, suave ? 0.22 : trackGain) * factor);
+        assert.equal(ctx.resumeCalls, 0);
+      });
+    }
+  }
+}
+
+for (const suave of [false, true]) {
+  test(`sobre vivo del redoble conserva fases, duck y rampas publicadas, suave=${suave}`, async (t) => {
+    const { ctx, music, select } = setup(t);
+    select(0, 'work', suave);
+    music.start();
+    await tick();
+    music.roll();
+    const source = [...music.cues][0].source;
+    const cueMaster = music.cueMaster;
+    const master = music.master;
+    const expectTargets = (trackGain, cueGain, ducked) => {
+      const factor = ducked ? 0.3 : 1;
+      const timeConstant = ducked ? 0.05 : 0.12;
+      for (const [bus, gain] of [[master, trackGain], [cueMaster, cueGain]]) {
+        assert.deepEqual(bus.gain.calls.slice(-2), [
+          ['cancel', ctx.currentTime], ['target', gain * factor, ctx.currentTime, timeConstant],
+        ]);
+      }
+      assert.deepEqual(source.outputs, [cueMaster]);
+      assert.equal(source.disconnected, 0);
+      assert.equal(music.cueMaster, cueMaster);
+    };
+    for (const [phase, trackGain, publishedCueGain] of cuePhases) {
+      ctx.currentTime += 1;
+      const track = Math.min(trackGain, suave ? 0.22 : trackGain);
+      const cue = Math.min(publishedCueGain, suave ? 0.1 : publishedCueGain);
+      music.setLevel(phase);
+      expectTargets(track, cue, false);
+      ctx.currentTime += 0.1;
+      music.duck(true);
+      expectTargets(track, cue, true);
+      ctx.currentTime += 0.2;
+      music.duck(false);
+      expectTargets(track, cue, false);
+    }
+    select(0, 'work', !suave); // mismo paso: el cue vivo también sigue el cambio suave
+    expectTargets(suave ? 0.60 : 0.22, suave ? 0.28 : 0.1, false);
+    music.duck(true);
+    expectTargets(suave ? 0.60 : 0.22, suave ? 0.28 : 0.1, true);
+    select(1, 'warm', suave); // cambio de pista durante duck: solo se corta el cue viejo
+    await tick();
+    assert.equal(source.disconnected, 1);
+    assert.equal(music.cueMaster, cueMaster);
+    assert.equal(music.master, master);
+    assert.deepEqual(cueMaster.gain.calls.at(-1), ['target', (suave ? 0.1 : 0.13) * 0.3, ctx.currentTime, 0.05]);
+    music.roll();
+    const next = [...music.cues][0].source;
+    assert.deepEqual(next.outputs, [cueMaster]);
+    assert.equal(music.stats().cues, 1);
+    next.onended();
+    assert.equal(next.disconnected, 1);
+    assert.equal(next.onended, null);
+    assert.equal(music.stats().cues, 0);
+    assert.deepEqual(cueMaster.outputs, [ctx.destination]);
+  });
+}
+
+for (const action of ['stop', 'stop-zero', 'flush', 'session', 'silent-suspend-start', 'context-replacement']) {
+  test(`bus de cues sin residuos tras ${action} y reinicio`, async (t) => {
+    const { ctx, music, select } = setup(t);
+    select(0, 'rest', true);
+    music.duck(true);
+    music.start();
+    await tick();
+    const oldMaster = music.master;
+    const oldCueMaster = music.cueMaster;
+    music.roll();
+    const replaced = [...music.cues][0].source;
+    music.roll();
+    assert.equal(replaced.disconnected, 1);
+    assert.equal(replaced.onended, null);
+    const oldSource = [...music.cues][0].source;
+    const stopCalls = [];
+    const originalStop = oldSource.stop;
+    oldSource.stop = function (...args) {
+      stopCalls.push(args);
+      return originalStop.apply(this, args);
+    };
+    let nextCtx = ctx;
+    if (action === 'stop') music.stop();
+    else if (action === 'stop-zero') music.stop(0);
+    else if (action === 'flush') music.flush();
+    else if (action === 'session') select(0, 'rest', true, {});
+    else if (action === 'silent-suspend-start') {
+      ctx.state = 'suspended'; // sin statechange: start también debe limpiar el bus
+      music.start();
+    } else {
+      nextCtx = new FakeAudioContext();
+      nextCtx.state = 'running';
+      music.context = () => nextCtx;
+      music.start();
+    }
+    assert.equal(oldSource.disconnected, 1);
+    assert.equal(oldSource.onended, null);
+    assert.deepEqual(stopCalls, [[]]);
+    assert.equal(oldCueMaster.disconnected, 1);
+    assert.deepEqual(oldCueMaster.outputs, []);
+    assert.equal(music.stats().cues, 0);
+    if (action !== 'context-replacement') assert.equal(music.cueMaster, null);
+    ctx.state = 'running';
+    music.start();
+    await tick();
+    const cueMaster = music.cueMaster;
+    assert.notEqual(cueMaster, oldCueMaster);
+    assert.equal(cueMaster.gain.value, 0.085 * (action === 'session' ? 1 : 0.3));
+    assert.equal(music.master.gain.value, 0.18 * (action === 'session' ? 1 : 0.3));
+    assert.deepEqual(oldMaster.outputs, []);
+    assert.deepEqual(nextCtx.nodes.filter((n) => n.outputs.includes(nextCtx.destination)), [music.master, cueMaster]);
+    if (nextCtx !== ctx) assert.ok(ctx.nodes.every((n) => n.outputs.length === 0));
+    music.start(); // no crea otro bus ni salida cuando ya está sonando
+    assert.equal(music.cueMaster, cueMaster);
+    music.roll();
+    assert.deepEqual([...music.cues][0].source.outputs, [cueMaster]);
+    music.flush();
+    music.flush();
+    assert.equal(cueMaster.disconnected, 1);
+    assert.equal(music.cueMaster, null);
+    assert.equal(music.stats().pendingTimeouts, 0);
+    assert.ok(nextCtx.nodes.every((n) => n.outputs.length === 0));
+    assert.equal(nextCtx.listeners.get('statechange').size, 0);
+  });
+}
 
 test('pausa/reanudación y replay StrictMode: pista estable, caché y cero colas viejas', async (t) => {
   const { ctx, music, requests, select } = setup(t);
@@ -168,8 +346,15 @@ for (const state of ['suspended', 'interrupted', 'closed']) {
     await tick();
     music.roll();
     const old = music.active;
+    const cueMaster = music.cueMaster;
+    const cueSource = [...music.cues][0].source;
     ctx.setState(state);
     assert.equal(old.released, true);
+    assert.equal(cueSource.disconnected, 1);
+    assert.equal(cueSource.onended, null);
+    assert.equal(cueMaster.disconnected, 1);
+    assert.deepEqual(cueMaster.outputs, []);
+    assert.equal(music.cueMaster, null);
     assert.equal(music.stats().cues, 0);
     assert.equal(music.stats().sources, 0);
     assert.equal(music.stats().pendingTimeouts, 0);
@@ -183,6 +368,11 @@ for (const state of ['suspended', 'interrupted', 'closed']) {
     await tick();
     assert.equal(ctx.starts.length, starts + 1);
     assert.equal(loops(ctx).at(-1).when, 60);
+    assert.notEqual(music.cueMaster, cueMaster);
+    assert.equal(music.cueMaster.gain.value, 0.28);
+    music.roll();
+    assert.deepEqual([...music.cues][0].source.outputs, [music.cueMaster]);
+    assert.deepEqual(music.cueMaster.outputs, [ctx.destination]);
   });
 }
 
